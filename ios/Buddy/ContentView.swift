@@ -138,27 +138,31 @@ struct ContentView: View {
 
     /// 局域网 IP（用于展示给用户；获取失败回退为 127.0.0.1）
     private var lanIP: String {
-        var addr = "127.0.0.1"
-        var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return addr }
-        defer { freeifaddrs(ifaddr) }
-        var p: UnsafeMutablePointer<ifaddrs>? = first
-        while let interface = p?.pointee {
-            defer { p = interface.ifa_next }
-            let name = String(cString: interface.ifa_name)
-            guard interface.ifa_addr != nil else { continue }
-            let family = interface.ifa_addr.pointee.sa_family
-            // 只取 IPv4、非回环、且是 WiFi / 蜂窝网卡
-            guard family == UInt8(AF_INET), name != "lo0", name.hasPrefix("en") || name.hasPrefix("pdp") else { continue }
-            var sin = sockaddr_in()
-            memcpy(&sin, interface.ifa_addr, MemoryLayout<sockaddr_in>.size)
-            var ipChars = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-            var nsin = sin.sin_addr
-            inet_ntop(AF_INET, &nsin, &ipChars, socklen_t(ipChars.count))
-            let ip = String(cString: ipChars)
-            if !ip.isEmpty && !ip.hasPrefix("169.254") { addr = ip }
+        var result = "127.0.0.1"
+        var ifaddrPtr: UnsafeMutablePointer<ifaddrs>? = nil
+        guard getifaddrs(&ifaddrPtr) == 0, let ifaddr = ifaddrPtr else { return result }
+        defer { freeifaddrs(ifaddrPtr) }
+        var ptr: UnsafeMutablePointer<ifaddrs>? = ifaddr
+        while ptr != nil {
+            let interface = ptr!.pointee
+            let addr = interface.ifa_addr
+            if addr != nil && addr!.pointee.sa_family == UInt8(AF_INET) {
+                let name = String(cString: interface.ifa_name)
+                // WiFi(en0/en1) 或蜂窝(pdp_ip) 网卡，跳过回环与 APIPA 169.254
+                if name != "lo0" && (name.hasPrefix("en") || name.hasPrefix("pdp")) {
+                    var sin = sockaddr_in()
+                    memcpy(&sin, addr, MemoryLayout<sockaddr_in>.size)
+                    var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                    var rawAddr = sin.sin_addr
+                    if inet_ntop(AF_INET, &rawAddr, &buf, socklen_t(buf.count)) != nil {
+                        let ip = String(cString: buf)
+                        if !ip.isEmpty && !ip.hasPrefix("169.254") { result = ip }
+                    }
+                }
+            }
+            ptr = interface.ifa_next
         }
-        return addr
+        return result
     }
 
     private func infoRow(_ title: String, _ value: String) -> some View {

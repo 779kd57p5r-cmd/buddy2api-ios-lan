@@ -80,7 +80,7 @@ const (
 
 func defaults() Config {
 	return Config{
-		Listen:               "127.0.0.1:10082",
+		Listen:               "0.0.0.0:10082",
 		Region:               "cn",
 		AutoCheckin:          false,
 		CheckinCron:          DefaultCheckinCron,

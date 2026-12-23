@@ -1,4 +1,5 @@
 import SwiftUI
+import Darwin
 
 struct ContentView: View {
     @ObservedObject private var gw = Gateway.shared
@@ -126,12 +127,38 @@ struct ContentView: View {
 
     private var tipSection: some View {
         Section(header: Text("使用提示")) {
-            Text("· OpenAI 兼容接口：http://127.0.0.1:10082/v1（API Key 在面板中创建）")
+            Text("· 本机访问：http://127.0.0.1:10082/v1")
+            Text("· 局域网访问：http://\(lanIP):10082/v1（安卓手机等其它设备可连）")
+            Text("· API Key 在管理面板中创建")
             Text("· 数据目录：文件 App → 我的 iPhone → Buddy 2API → Buddy2API")
             Text("· iOS 会在 App 进入后台后挂起服务，需要持续使用时请让 App 保持前台")
-            Text("· 同一台设备上的其它 App（含 Minis）可直接访问 127.0.0.1:10082")
         }
         .font(.footnote)
+    }
+
+    /// 局域网 IP（用于展示给用户；获取失败回退为 127.0.0.1）
+    private var lanIP: String {
+        var addr = "127.0.0.1"
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return addr }
+        defer { freeifaddrs(ifaddr) }
+        var p: UnsafeMutablePointer<ifaddrs>? = first
+        while let interface = p?.pointee {
+            defer { p = interface.ifa_next }
+            let name = String(cString: interface.ifa_name)
+            guard interface.ifa_addr != nil else { continue }
+            let family = interface.ifa_addr.pointee.sa_family
+            // 只取 IPv4、非回环、且是 WiFi / 蜂窝网卡
+            guard family == UInt8(AF_INET), name != "lo0", name.hasPrefix("en") || name.hasPrefix("pdp") else { continue }
+            var sin = sockaddr_in()
+            memcpy(&sin, interface.ifa_addr, MemoryLayout<sockaddr_in>.size)
+            var ipChars = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+            var nsin = sin.sin_addr
+            inet_ntop(AF_INET, &nsin, &ipChars, socklen_t(ipChars.count))
+            let ip = String(cString: ipChars)
+            if !ip.isEmpty && !ip.hasPrefix("169.254") { addr = ip }
+        }
+        return addr
     }
 
     private func infoRow(_ title: String, _ value: String) -> some View {

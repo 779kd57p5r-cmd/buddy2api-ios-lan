@@ -38,8 +38,8 @@ import (
 	"buddy2api-go/internal/web"
 )
 
-// DefaultListen 与上游命令行版保持一致。
-const DefaultListen = "127.0.0.1:10082"
+// DefaultListen 监听全部接口：允许局域网内其它设备访问本网关。
+const DefaultListen = "0.0.0.0:10082"
 
 type instance struct {
 	srv     *http.Server

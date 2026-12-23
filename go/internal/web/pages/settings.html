@@ -23,8 +23,8 @@
             </div>
             <div class="form-row">
               <label class="label">监听地址</label>
-              <input class="input" x-model="settings.listen" placeholder="127.0.0.1:10082">
-              <p class="field-hint">格式 host:port，如 127.0.0.1:10082、0.0.0.0:8080、:8080；修改后需手动重启服务生效</p>
+              <input class="input" x-model="settings.listen" placeholder="0.0.0.0:10082">
+              <p class="field-hint">格式 host:port，如 0.0.0.0:10082（局域网可访问）、127.0.0.1:10082（仅本机）；修改后需手动重启服务生效</p>
             </div>
             <div class="form-row">
               <label class="label">Chat 响应超时（秒）</label>

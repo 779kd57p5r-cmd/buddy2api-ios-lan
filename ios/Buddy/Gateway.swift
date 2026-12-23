@@ -43,7 +43,9 @@ final class Gateway: ObservableObject {
         guard !busy, !running else { return }
         busy = true
         let dir = dataDir.path
-        let listen = "127.0.0.1:10082"
+        // 监听 0.0.0.0：允许局域网内其它设备（如安卓手机）通过
+        // http://<iPhone局域网IP>:10082/v1 访问本网关。
+        let listen = "0.0.0.0:10082"
         DispatchQueue.global(qos: .userInitiated).async {
             let ret = dir.withCString { cDir in
                 listen.withCString { cListen in

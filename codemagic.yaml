@@ -1,0 +1,72 @@
+workflows:
+  build-ios-lan:
+    name: Buddy2API iOS (unsigned, LAN 0.0.0.0:10082)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+      vars:
+        APP_NAME: "Buddy网关"
+        GO_VERSION: "1.25.5"
+    triggering:
+      events:
+        - push
+        - pull_request
+      branch_patterns:
+        - pattern: main
+      cancel_previous_builds: true
+    scripts:
+      - name: Install Go toolchain
+        script: |
+          set -euo pipefail
+          GO_OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          GO_ARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          TARBALL="go${GO_VERSION}.${GO_OS}-${GO_ARCH}.tar.gz"
+          curl -fsSL "https://go.dev/dl/${TARBALL}" -o "/tmp/${TARBALL}"
+          sudo rm -rf /usr/local/go
+          sudo tar -C /usr/local -xzf "/tmp/${TARBALL}"
+          export PATH="/usr/local/go/bin:$PATH"
+          go version
+      - name: Build Go core as iOS static library (c-archive)
+        script: |
+          set -euo pipefail
+          export PATH="/usr/local/go/bin:$PATH"
+          cd go
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          CC=$(xcrun --sdk iphoneos -f clang)
+          export GOOS=ios GOARCH=arm64 CGO_ENABLED=1 CC
+          export CGO_CFLAGS="-isysroot $SDK -miphoneos-version-min=15.0 -arch arm64 -fembed-bitcode=off"
+          export CGO_LDFLAGS="-isysroot $SDK -miphoneos-version-min=15.0 -arch arm64"
+          go build -tags carchive -buildmode=c-archive \
+            -ldflags "-s -w -X buddy2api-go/internal/proxy.Version=v3.0-ios-lan" \
+            -o ../ios/GoLib/libbuddy.a ./iosmain
+          ls -la ../ios/GoLib/
+      - name: Install xcodegen and generate Xcode project
+        script: |
+          set -euo pipefail
+          brew install xcodegen
+          cd ios
+          xcodegen generate
+      - name: Build unsigned .app and package IPA
+        script: |
+          set -euo pipefail
+          cd ios
+          xcodebuild \
+            -project Buddy2API.xcodeproj \
+            -scheme Buddy2API \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            ONLY_ACTIVE_ARCH=NO \
+            build
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "APP=$APP"
+          cd build/Build/Products/Release-iphoneos
+          mkdir -p Payload
+          cp -R *.app Payload/
+          zip -qry "${APP_NAME}.ipa" Payload
+          ls -la
+          cp "${APP_NAME}.ipa" "$CM_BUILD_DIR/${APP_NAME}.ipa"
+    artifacts:
+      - "*.ipa"

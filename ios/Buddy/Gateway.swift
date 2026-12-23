@@ -35,8 +35,10 @@ final class Gateway: ObservableObject {
     var uptime: Int { Int(BuddyUptime()) }
 
     var panelURL: URL? {
-        guard running, !addr.isEmpty else { return nil }
-        return URL(string: "http://\(addr)")
+        guard running else { return nil }
+        // 面板是「本机访问自己」，必须用回环地址；addr 是监听地址（可能是 0.0.0.0），
+        // 0.0.0.0 不能作为连接目标（会导致 WKWebView 白屏）。
+        return URL(string: "http://127.0.0.1:10082")
     }
 
     func start() {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -17,6 +18,24 @@ import (
 
 // ErrNoToken 透传 auth 包错误。
 var ErrNoToken = auth.ErrNoToken
+
+// lanResolver 纯 Go DNS resolver：绕过 iOS 沙盒内 getaddrinfo 读不到 /etc/resolv.conf
+// 的问题，直连公共 DNS 服务器做解析，保证 App 内进程能解析上游公网域名
+// （否则报 lookup xxx: no such host）。
+//
+// 优先级：先 UDP 连阿里 DNS 223.5.5.5，失败回退 Google 8.8.8.8。
+func lanResolver() *net.Resolver {
+	return &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			d := net.Dialer{Timeout: 5 * time.Second}
+			if c, err := d.DialContext(ctx, "udp", "223.5.5.5:53"); err == nil {
+				return c, nil
+			}
+			return d.DialContext(ctx, "udp", "8.8.8.8:53")
+		},
+	}
+}
 
 // Client 上游客户端。regionProvider 每次请求动态读取当前 region（支持热切换）。
 type Client struct {
@@ -30,11 +49,22 @@ type Client struct {
 // 响应即判死），仅在构建 Transport 时生效一次，运行时修改需重启；一旦进入流式阶段，
 // 只要持续吐字节（含 reasoning 思考流）就不再被本端总超时截断，客户端断开由请求 context 兜底。
 func New(toks *auth.TokenStore, regionProvider func() string, chatTimeoutSeconds int) *Client {
+	resolver := lanResolver()
+	dialer := &net.Dialer{
+		Timeout:   15 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Resolver:  resolver,
+	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = dialer.DialContext
 	transport.ResponseHeaderTimeout = time.Duration(chatTimeoutSeconds) * time.Second
+
+	shortTransport := http.DefaultTransport.(*http.Transport).Clone()
+	shortTransport.DialContext = dialer.DialContext
+
 	return &Client{
 		long:           &http.Client{Transport: transport},
-		short:          &http.Client{Timeout: 30 * time.Second},
+		short:          &http.Client{Timeout: 30 * time.Second, Transport: shortTransport},
 		toks:           toks,
 		regionProvider: regionProvider,
 	}

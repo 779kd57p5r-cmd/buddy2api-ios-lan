@@ -119,7 +119,9 @@ struct ContentView: View {
     private var infoSection: some View {
         Section(header: Text("信息")) {
             infoRow("内核版本", gw.version)
-            infoRow("监听地址", gw.running ? gw.addr : "—")
+            infoRow("监听", gw.running ? "0.0.0.0:10082（局域网已开放）" : "—")
+            infoRow("本机访问", gw.running ? "127.0.0.1:10082" : "—")
+            infoRow("局域网访问", gw.running ? "\(lanIP):10082" : "—")
             infoRow("运行时长", gw.running ? gw.uptimeText : "—")
             infoRow("后台保活", gw.keepAliveOn ? "已开启（静音音频）" : "未开启")
         }

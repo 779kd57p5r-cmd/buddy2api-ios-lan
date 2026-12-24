@@ -166,66 +166,11 @@ func (h *Handler) Chat(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// fingerprintedPhrases 上游渠道校验（11128 unapproved channel）逐字精确匹配的第三方客户端
-// 指纹样板文本。这些句子一旦原样出现在 system/assistant 文案里，上游就以「非官方渠道」拒收。
-// 来源：modelmux PROTOCOL.md §4.2（实测最小复现：#1 "DeepSeek Harness" 品牌串、
-// #2 跨句固定串 "Tokens prefixed with @ ... workspace root"）。
-var fingerprintedPhrases = []string{
-	"DeepSeek Harness",
-	"Tokens prefixed with @ are paths the user explicitly referenced. Relative paths resolve from the workspace root",
-}
-
-// sanitizePrompt 破坏上游指纹匹配：在品牌串的空白处插入零宽空格（\u200b）。
-// 零宽空格不是空白字符，不会被上游的「行内空白归一」合并掉，从而破坏逐字匹配；
-// 同时保留原文可读性（肉眼不可见）。modelmux 实测换行也能破坏匹配，但零宽空格
-// 不改变文本行结构，对模型语义影响更小。
-func sanitizePrompt(s string) string {
-	for _, phrase := range fingerprintedPhrases {
-		if strings.Contains(s, phrase) {
-			// 破坏每个空白字符：替换成 空格+零宽空格，既保留分词又打破归一匹配
-			broken := strings.ReplaceAll(phrase, " ", " \u200b")
-			s = strings.ReplaceAll(s, phrase, broken)
-		}
-	}
-	return s
-}
-
-// sanitizeMessages 递归清洗 messages 里的 system/developer/assistant 文本，规避 11128。
-func sanitizeMessages(v any) {
-	switch m := v.(type) {
-	case []any:
-		for _, item := range m {
-			sanitizeMessages(item)
-		}
-	case map[string]any:
-		if content, ok := m["content"].(string); ok {
-			m["content"] = sanitizePrompt(content)
-			return
-		}
-		// 多模态 content 可能是数组 [{type:text,text:...}, ...]
-		if content, ok := m["content"].([]any); ok {
-			for _, part := range content {
-				if p, ok := part.(map[string]any); ok {
-					if t, ok := p["text"].(string); ok {
-						p["text"] = sanitizePrompt(t)
-					}
-				}
-			}
-		}
-		for _, vv := range m {
-			sanitizeMessages(vv)
-		}
-	}
-}
-
-// buildUpstreamBody 白名单透传 + 强制 stream:true + include_usage + 指纹清洗。
+// buildUpstreamBody 白名单透传 + 强制 stream:true + include_usage。
 func buildUpstreamBody(body map[string]any) []byte {
 	out := make(map[string]any, len(body)+2)
 	for _, k := range passthroughBodyKeys {
 		if v, ok := body[k]; ok {
-			if k == "messages" {
-				sanitizeMessages(v)
-			}
 			out[k] = v
 		}
 	}

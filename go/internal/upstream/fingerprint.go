@@ -14,16 +14,34 @@ import (
 )
 
 const (
-	ideVersion              = "2.109.2"
-	stainlessPackageVersion = "5.10.1"
-	nodeRuntimeVersion      = "v22.13.1"
+	// ideVersion 桌面端版本（WorkBuddy 官方桌面端国内版 5.13.1）。
+	// 与上游 workbuddy2api-panel 的 defaultClientVersionCN 对齐：
+	// 上游 2026-12 起对 CLI 身份加闸，必须伪装成官方 WorkBuddy 桌面端才过 11128。
+	ideVersion              = "5.13.1"
+	cliVersion              = "2.185.0"
+	stainlessPackageVersion = "7.39.0"
+	nodeRuntimeVersion      = "v22.21.1"
+	// agentRuntime / agentCore 国内版桌面端内置 CLI 2.185.0 起对话必带的身份头。
+	agentRuntime = "local-agent"
+	agentCore    = "agent-cli"
 )
 
+// userAgent billing/OAuth 等用 CLI 形态 UA（这些接口原有行为，保持不动）。
 func userAgent() string {
 	if v := strings.TrimSpace(os.Getenv("CB_GATEWAY_USER_AGENT")); v != "" {
 		return v
 	}
-	return fmt.Sprintf("CLI/%s CodeBuddy/%s", ideVersion, ideVersion)
+	return fmt.Sprintf("CLI/%s CodeBuddy/%s", cliVersion, cliVersion)
+}
+
+// chatUserAgent 对话专用 UA：三段 WorkBuddy 官方桌面端形态
+// （WorkBuddy/<ver> WorkBuddy/<ver> CLI/<cli>），与 workbuddy2api-panel 的 defaultCLIUA 对齐。
+// 上游 2026-12 起对 CLI 身份加闸，chat 必须用桌面端身份才过 11128。
+func chatUserAgent() string {
+	if v := strings.TrimSpace(os.Getenv("CB_GATEWAY_CHAT_USER_AGENT")); v != "" {
+		return v
+	}
+	return fmt.Sprintf("WorkBuddy/%s WorkBuddy/%s CLI/%s", ideVersion, ideVersion, cliVersion)
 }
 
 func stainlessOS() string {
@@ -110,9 +128,18 @@ func commonHeaders(domain string) http.Header {
 	return h
 }
 
-// chatHeaders chat 请求头：通用 + 账号 + IDE/CLI + SDK（绝不带 refresh_token）。
+// chatHeaders chat 请求头：伪装成官方 WorkBuddy 桌面端（绝不带 refresh_token）。
+//
+// 与上游成熟网关 workbuddy2api-panel 的 ChatHeaders 对齐：2026-12 起国内版上游
+// 也对「CLI 身份」加了渠道闸（11128 unapproved channel），必须用官方桌面端身份：
+// X-IDE-Name/Type=WorkBuddy、X-Agent-Purpose=conversation、X-Agent-Type=main、
+// X-Agent-Runtime=local-agent、X-Agent-Core=agent-cli、X-Private-Data=true，
+// 以及会话头族（X-Conversation-ID/-Request-ID/-Message-ID 与 X-Request-ID 同值 +
+// X-Trace-ID + traceparent）。
 func chatHeaders(t *auth.Token) http.Header {
 	h := commonHeaders(t.Domain)
+	// chat 用桌面端三段 UA（覆盖 commonHeaders 里的 CLI UA）。
+	h.Set("User-Agent", chatUserAgent())
 
 	k, v := accountHeader(t.AccessToken, "Authorization", "X-No-Authorization")
 	if k == "Authorization" {
@@ -129,15 +156,32 @@ func chatHeaders(t *auth.Token) http.Header {
 		h.Set("X-Tenant-Id", t.EnterpriseID)
 	}
 
-	h.Set("X-IDE-Type", "CLI")
-	h.Set("X-IDE-Name", "CLI")
-	h.Set("X-IDE-Version", ideVersion)
-	h.Set("x-codebuddy-request", "1")
+	// 官方桌面端身份头（用量归属 + 身份）：缺它国内版/国际版都被 11128 拒。
 	h.Set("X-Agent-Intent", "craft")
-	h.Set("X-Conversation-ID", uuidStd())
+	h.Set("X-Agent-Type", "main")
+	h.Set("X-Agent-Purpose", "conversation")
+	h.Set("X-Agent-Runtime", agentRuntime)
+	h.Set("X-Agent-Core", agentCore)
+	h.Set("X-Private-Data", "true")
+	h.Set("X-IDE-Type", "WorkBuddy")
+	h.Set("X-IDE-Name", "WorkBuddy")
+	h.Set("X-IDE-Version", ideVersion)
+
+	// 会话头族：conversation/request/message 三件套 + X-Request-ID 与 message 同值。
+	conversationID := uuidStd()
+	messageID := uuidHex() // X-Conversation-Message-ID 与 X-Request-ID 同值（官方一致）
+	h.Set("X-Conversation-ID", conversationID)
 	h.Set("X-Conversation-Request-ID", uuidHex())
-	h.Set("X-Conversation-Message-ID", uuidHex())
-	h.Set("x-stainless-arch", "x64")
+	h.Set("X-Conversation-Message-ID", messageID)
+	h.Set("X-Request-ID", messageID)
+	// 链路头：X-Trace-ID + W3C traceparent（与 b3 族同源）。
+	traceID := uuidHex()
+	h.Set("X-Trace-ID", traceID)
+	h.Set("traceparent", fmt.Sprintf("00-%s-%s-01", traceID, randHex(8)))
+
+	// OpenAI SDK 指纹头（X-Stainless-*），Accept 对齐官方 SDK 的 application/json。
+	h.Set("Accept", "application/json")
+	h.Set("x-stainless-arch", "arm64")
 	h.Set("x-stainless-lang", "js")
 	h.Set("x-stainless-os", stainlessOS())
 	h.Set("x-stainless-package-version", stainlessPackageVersion)
